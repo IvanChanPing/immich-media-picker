@@ -1,0 +1,57 @@
+# Personal signed build of the build/* branches (search fix + SearchDiag) for the owner's phone.
+# Signed with the app's fixed key from repo secrets so every build installs over the previous one.
+name: Personal signed build
+
+on:
+  push:
+    branches:
+      - "build/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  personal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Restore fixed release keystore
+        env:
+          IMP_KEYSTORE_BASE64: ${{ secrets.IMP_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$IMP_KEYSTORE_BASE64"
+          printf '%s' "$IMP_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+      - name: Unit tests and signed release
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.IMP_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.IMP_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.IMP_KEY_PASSWORD }}
+          SEARCH_DIAG_ENDPOINT: ${{ secrets.SEARCH_DIAG_ENDPOINT }}
+        run: ./gradlew testDebugUnitTest assembleRelease
+
+      - name: Verify signer
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          apksigner="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs "$apk"
+          cp "$apk" "$RUNNER_TEMP/immich-media-picker-0.4.4-searchfix.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immich-media-picker-0.4.4-searchfix
+          path: ${{ runner.temp }}/immich-media-picker-0.4.4-searchfix.apk
+          if-no-files-found: error

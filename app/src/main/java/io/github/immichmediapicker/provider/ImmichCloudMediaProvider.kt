@@ -18,6 +18,7 @@ import android.provider.CloudMediaProvider
 import android.provider.CloudMediaProviderContract
 import android.util.Log
 import androidx.annotation.RequiresApi
+import io.github.immichmediapicker.diag.SearchDiag
 import io.github.immichmediapicker.data.ImmichAsset
 import io.github.immichmediapicker.data.ImmichRepository
 import io.github.immichmediapicker.data.Page
@@ -342,12 +343,17 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
      */
     private fun searchQuery(block: () -> Page<ImmichAsset>): Page<ImmichAsset> {
         if (!repository.isConfigured) return Page(emptyList(), null)
+        val started = android.os.SystemClock.elapsedRealtime()
         return try {
-            block()
+            block().also {
+                SearchDiag.report(context, "search ok results=${it.items.size} ms=${android.os.SystemClock.elapsedRealtime() - started}")
+            }
         } catch (error: OperationCanceledException) {
+            SearchDiag.report(context, "search cancelled ms=${android.os.SystemClock.elapsedRealtime() - started}")
             throw error
         } catch (error: Exception) {
             logProviderFailure(error)
+            SearchDiag.report(context, "search error=${error.javaClass.simpleName} ms=${android.os.SystemClock.elapsedRealtime() - started}")
             throw IllegalStateException("Immich search request failed: ${error.javaClass.simpleName}", error)
         }
     }

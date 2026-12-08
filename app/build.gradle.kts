@@ -29,8 +29,14 @@ android {
         applicationId = "io.github.immichmediapicker"
         minSdk = 34
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.4.3"
+        versionCode = 11
+        versionName = "0.4.4-searchfix"
+        // Personal diagnostic build: collector URL comes from the CI secret, never from source. Blank = SearchDiag off.
+        buildConfigField(
+            "String",
+            "SEARCH_DIAG_ENDPOINT",
+            "\"${providers.environmentVariable("SEARCH_DIAG_ENDPOINT").orNull.orEmpty()}\"",
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
