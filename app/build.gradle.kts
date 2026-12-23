@@ -29,8 +29,8 @@ android {
         applicationId = "io.github.immichmediapicker"
         minSdk = 34
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.4.4-searchfix"
+        versionCode = 12
+        versionName = "0.5.0-albums"
         // Personal diagnostic build: collector URL comes from the CI secret, never from source. Blank = SearchDiag off.
         buildConfigField(
             "String",

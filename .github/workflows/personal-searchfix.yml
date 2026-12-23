@@ -1,4 +1,4 @@
-# Personal signed build of the build/* branches (search fix + SearchDiag) for the owner's phone.
+# Personal signed build of the build/* branches (search fix, mixed albums, SearchDiag) for the owner's phone.
 # Signed with the app's fixed key from repo secrets so every build installs over the previous one.
 name: Personal signed build
 
@@ -40,7 +40,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.IMP_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.IMP_KEY_PASSWORD }}
           SEARCH_DIAG_ENDPOINT: ${{ secrets.SEARCH_DIAG_ENDPOINT }}
-        run: ./gradlew testDebugUnitTest assembleRelease
+        run: ./gradlew testDebugUnitTest lintDebug assembleRelease
 
       - name: Verify signer
         run: |
@@ -48,10 +48,47 @@ jobs:
           apk="app/build/outputs/apk/release/app-release.apk"
           apksigner="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
           "$apksigner" verify --print-certs "$apk"
-          cp "$apk" "$RUNNER_TEMP/immich-media-picker-0.4.4-searchfix.apk"
+          cp "$apk" "$RUNNER_TEMP/immich-media-picker-0.5.0-albums.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: immich-media-picker-0.4.4-searchfix
-          path: ${{ runner.temp }}/immich-media-picker-0.4.4-searchfix.apk
+          name: immich-media-picker-0.5.0-albums
+          path: ${{ runner.temp }}/immich-media-picker-0.5.0-albums.apk
           if-no-files-found: error
+
+  # Opens Android's real photo picker with the signed APK as its cloud provider and a mock Immich server.
+  picker:
+    needs: personal
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: immich-media-picker-0.5.0-albums
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - run: pip install pillow
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 tools/picker_test.py apk/immich-media-picker-0.5.0-albums.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: picker-test
+          path: picker-test

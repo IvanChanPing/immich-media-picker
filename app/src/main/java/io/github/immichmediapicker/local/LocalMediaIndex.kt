@@ -93,22 +93,47 @@ class LocalMediaIndex(context: Context) {
             return null
         }
         if (!hasPermissionFor(asset)) return null
+        return match(index, asset)?.uri
+    }
+
+    /**
+     * Answers whether an Immich asset is already present among [items], using the same matching as
+     * [find] but independent of the background index, which may not exist yet.
+     */
+    fun matcherFor(items: List<ImmichAsset>): (ImmichAsset) -> Boolean {
+        val index = snapshotOf(
+            System.currentTimeMillis(),
+            items.mapNotNull { item ->
+                val uri = DeviceFolders.uriOf(item.id) ?: return@mapNotNull null
+                val name = item.originalFileName ?: return@mapNotNull null
+                LocalItem(ContentUris.parseId(uri), uri, name, item.sizeBytes, item.dateTakenMillis, item.mimeType)
+            },
+        )
+        return { asset ->
+            val name = asset.originalFileName?.trim().orEmpty()
+            // Identical copies within one folder are still the same photo.
+            (asset.sizeBytes > 1L && index.exact.containsKey(ExactKey(name.normalized(), asset.sizeBytes))) ||
+                match(index, asset) != null
+        }
+    }
+
+    private fun match(index: Snapshot, asset: ImmichAsset): LocalItem? {
         // Assets the Immich app uploaded from this phone carry the MediaStore row id they came
         // from, which beats guessing from name and size. Ids are only unique per device, so a
         // corroborating name or size keeps another phone's upload from matching by coincidence.
         asset.deviceAssetId?.toLongOrNull()
             ?.let { index.byMediaStoreId[it] }
             ?.takeIf { it.corroborates(asset) }
-            ?.let { return it.uri }
+            ?.let { return it }
         val fileName = asset.originalFileName?.trim()?.takeIf(String::isNotEmpty) ?: return null
         if (asset.sizeBytes > 1L) {
             val exactMatches = index.exact[ExactKey(fileName.normalized(), asset.sizeBytes)].orEmpty()
-            if (exactMatches.size == 1) return exactMatches.single().uri
-            selectByDate(exactMatches, asset.dateTakenMillis)?.let { return it.uri }
+            if (exactMatches.size == 1) return exactMatches.single()
+            selectByDate(exactMatches, asset.dateTakenMillis)?.let { return it }
         }
         val sameName = index.byName[fileName.normalized()].orEmpty()
             .filter { it.mimeType.substringBefore('/') == asset.mimeType.substringBefore('/') }
-        return selectByDate(sameName, asset.dateTakenMillis)?.uri
+        return selectByDate(sameName, asset.dateTakenMillis)
     }
 
     private fun hasPermissionFor(asset: ImmichAsset): Boolean {
@@ -164,13 +189,15 @@ class LocalMediaIndex(context: Context) {
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED) {
             queryCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, items, cancellationSignal)
         }
-        return Snapshot(
-            createdAtMillis = createdAtMillis,
-            exact = items.groupBy { ExactKey(it.name.normalized(), it.sizeBytes) },
-            byName = items.groupBy { it.name.normalized() },
-            byMediaStoreId = items.associateBy { it.id },
-        )
+        return snapshotOf(createdAtMillis, items)
     }
+
+    private fun snapshotOf(createdAtMillis: Long, items: List<LocalItem>) = Snapshot(
+        createdAtMillis = createdAtMillis,
+        exact = items.groupBy { ExactKey(it.name.normalized(), it.sizeBytes) },
+        byName = items.groupBy { it.name.normalized() },
+        byMediaStoreId = items.associateBy { it.id },
+    )
 
     private fun LocalItem.corroborates(asset: ImmichAsset): Boolean {
         val fileName = asset.originalFileName?.trim()?.takeIf(String::isNotEmpty)

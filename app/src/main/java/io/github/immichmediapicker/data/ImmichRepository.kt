@@ -9,6 +9,7 @@ import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
+import io.github.immichmediapicker.local.DeviceFolders
 import io.github.immichmediapicker.local.LocalMediaIndex
 import java.io.File
 import java.io.FileNotFoundException
@@ -25,6 +26,7 @@ class ImmichRepository private constructor(context: Context) {
     private val api = ImmichApi(appContext)
     private val diskCache = MediaDiskCache(appContext)
     private val localMedia = LocalMediaIndex(appContext)
+    private val deviceFolders = DeviceFolders(appContext)
     private val assetsById = ConcurrentHashMap<String, ImmichAsset>()
     private val pollLock = Any()
     private val cacheLock = Any()
@@ -199,7 +201,10 @@ class ImmichRepository private constructor(context: Context) {
         lastPollMillis = syncState.lastPollMillis.takeIf { it > 0L },
     )
 
-    fun deletedSince(generation: Long): List<String> = syncState.deletedSince(generation)
+    fun deletedSince(generation: Long): List<String> = syncState.deletedSince(generation) +
+        runCatching { deviceFolders.vanished() }
+            .onFailure { Log.w(TAG, "Phone deletion check failed: ${it.javaClass.simpleName}") }
+            .getOrDefault(emptyList())
 
     /**
      * With [sinceGeneration] set this answers an incremental sync: only assets updated after that
@@ -218,7 +223,55 @@ class ImmichRepository private constructor(context: Context) {
         return page
     }
 
+    /**
+     * Purpose: list phone folders and Immich albums together.
+     * Invocation: the provider's album query, every time the picker shows its collections.
+     * Contract: either side may fail without hiding the other.
+     * Verification: stop the Immich server; phone folders must still be listed.
+     */
+    fun pickerAlbums(mimeTypes: List<String>?, onFailure: (Throwable) -> Unit): List<PickerAlbum> =
+        PickerAlbums.merge(
+            cloud = runCatching(::albums).onFailure(onFailure).getOrDefault(emptyList()),
+            folders = runCatching { deviceFolders.folders(mimeTypes) }.onFailure(onFailure).getOrDefault(emptyList()),
+        )
+
     fun queryAlbumAssets(albumId: String, pageSize: Int, pageToken: String?): Page<ImmichAsset> {
+        val bucketId = albumId.takeIf { it.startsWith(PickerAlbums.FOLDER_PREFIX) }
+            ?.removePrefix(PickerAlbums.FOLDER_PREFIX)?.toLongOrNull()
+        if (bucketId != null) return queryFolderAssets(albumId, bucketId, pageSize, pageToken)
+        return queryCloudAlbumAssets(albumId, pageSize, pageToken)
+    }
+
+    /**
+     * Purpose: page through a phone folder and then the Immich album combined with it.
+     * Invocation: queryAlbumAssets for folder ids. Page tokens are "device:<offset>" and
+     * "cloud:<album id>:<page>"; carrying the album id avoids matching albums again per page.
+     * Contract: an Immich asset already in the folder is dropped, so the phone copy is the one shown.
+     * The picker orders rows by date itself, so phone-then-cloud paging never reaches the grid.
+     * Verification: an album present on both sides shows each shared photo once.
+     */
+    private fun queryFolderAssets(albumId: String, bucketId: Long, pageSize: Int, pageToken: String?): Page<ImmichAsset> {
+        val items = deviceFolders.items(bucketId, firstPage = pageToken == null)
+        if (pageToken == null || pageToken.startsWith(DEVICE_PAGE)) {
+            val start = (pageToken?.removePrefix(DEVICE_PAGE)?.toIntOrNull() ?: 0).coerceIn(0, items.size)
+            val end = (start + pageSize).coerceAtMost(items.size)
+            val page = items.subList(start, end)
+            deviceFolders.rememberServed(page)
+            val next = if (end < items.size) DEVICE_PAGE + end else combinedCloudAlbum(albumId)?.let { "$CLOUD_PAGE$it:1" }
+            return Page(page, next)
+        }
+        val cloudAlbumId = pageToken.removePrefix(CLOUD_PAGE).substringBeforeLast(':')
+        val page = queryCloudAlbumAssets(cloudAlbumId, pageSize, pageToken.substringAfterLast(':'))
+        val isInFolder = localMedia.matcherFor(items)
+        return Page(page.items.filterNot(isInFolder), page.nextPageToken?.let { "$CLOUD_PAGE$cloudAlbumId:$it" })
+    }
+
+    private fun combinedCloudAlbum(albumId: String): String? =
+        pickerAlbums(null) { Log.w(TAG, "Album lookup failed: ${it.javaClass.simpleName}") }
+            .firstOrNull { it.id == albumId }
+            ?.cloudAlbumId
+
+    private fun queryCloudAlbumAssets(albumId: String, pageSize: Int, pageToken: String?): Page<ImmichAsset> {
         val page = remoteQueries.query { api.assets(requireConfig(), pageToken, pageSize, albumId = albumId) }
         remember(page.items)
         return page
@@ -271,7 +324,7 @@ class ImmichRepository private constructor(context: Context) {
         }
     }
 
-    fun localUri(asset: ImmichAsset): Uri? = localMedia.find(asset)
+    fun localUri(asset: ImmichAsset): Uri? = DeviceFolders.uriOf(asset.id) ?: localMedia.find(asset)
 
     fun invalidateLocalMedia() = localMedia.invalidate()
 
@@ -287,6 +340,7 @@ class ImmichRepository private constructor(context: Context) {
 
     @Throws(FileNotFoundException::class)
     fun openOriginal(assetId: String, cancellationSignal: CancellationSignal?): ParcelFileDescriptor {
+        if (DeviceFolders.isDeviceMedia(assetId)) return deviceFolders.openOriginal(assetId, cancellationSignal)
         val config = requireConfig()
         val key = "original:$assetId"
         diskCache.peek(MediaDiskCache.Area.ORIGINAL, key)?.let {
@@ -317,6 +371,9 @@ class ImmichRepository private constructor(context: Context) {
     ): AssetFileDescriptor {
         if (mediaId.startsWith(PERSON_MEDIA_PREFIX)) {
             return openPersonThumbnail(mediaId.removePrefix(PERSON_MEDIA_PREFIX), cancellationSignal)
+        }
+        if (DeviceFolders.isDeviceMedia(mediaId)) {
+            return deviceFolders.openPreview(mediaId, requestedSize, thumbnailOnly, cancellationSignal)
         }
         // Grid thumbnails never need the asset record, so they must not pay for a metadata lookup.
         if (!thumbnailOnly && resolveAsset(mediaId)?.isVideo == true) {
@@ -537,6 +594,8 @@ class ImmichRepository private constructor(context: Context) {
     companion object {
         const val PERSON_MEDIA_PREFIX = "person:"
         private const val TAG = "ImmichRepository"
+        private const val DEVICE_PAGE = "device:"
+        private const val CLOUD_PAGE = "cloud:"
         private const val SYNC_POLL_INTERVAL_MS = 30_000L
         // Trashed assets are already caught by the change poll; the rebuild only exists to drop
         // assets deleted outright. Each one empties the Immich tab while it runs, so keep it rare.

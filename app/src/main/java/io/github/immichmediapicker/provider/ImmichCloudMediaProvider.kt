@@ -122,13 +122,25 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         enforceSystemCaller()
         val collection = queryCollection()
         return MatrixCursor(ALBUM_PROJECTION).apply {
-            val albums = runCatching { if (repository.isConfigured) repository.albums() else emptyList() }
-                .onFailure(::logProviderFailure)
-                .getOrDefault(emptyList())
-            albums.forEach { album ->
-                val coverId = album.coverAssetId ?: return@forEach
-                addRow(arrayOf<Any?>(album.id, album.name, album.assetCount, coverId, album.updatedAtMillis))
+            val started = android.os.SystemClock.elapsedRealtime()
+            val failures = mutableListOf<String>()
+            val albums = if (repository.isConfigured) {
+                repository.pickerAlbums(extras.getStringArray(Intent.EXTRA_MIME_TYPES)?.toList()) {
+                    logProviderFailure(it)
+                    failures += it.javaClass.simpleName
+                }
+            } else {
+                emptyList()
             }
+            albums.forEach { album ->
+                addRow(arrayOf<Any?>(album.id, album.name, album.itemCount, album.coverMediaId, album.dateMillis))
+            }
+            SearchDiag.report(
+                context,
+                "albums phone=${albums.count { it.cloudAlbumId == null }} cloud=${albums.count { it.bucketId == null }} " +
+                    "both=${albums.count { it.bucketId != null && it.cloudAlbumId != null }} errors=$failures " +
+                    "ms=${android.os.SystemClock.elapsedRealtime() - started}",
+            )
             this.extras = collectionExtras(collection.id)
         }
     }
@@ -152,7 +164,16 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         val collection = queryCollection()
         cancellationSignal?.throwIfCanceled()
         if (parentCategoryId == null && repository.isConfigured) {
-            addRow(arrayOf(PEOPLE_CATEGORY_ID, "People", PEOPLE_AND_PETS_CATEGORY_TYPE, null, null, null, null))
+            val covers = runCatching { repository.people() }
+                .onFailure(::logProviderFailure)
+                .getOrDefault(emptyList())
+                .map { personMediaId(it.id) }
+            addRow(
+                arrayOf(
+                    PEOPLE_CATEGORY_ID, "People", PEOPLE_AND_PETS_CATEGORY_TYPE,
+                    covers.getOrNull(0), covers.getOrNull(1), covers.getOrNull(2), covers.getOrNull(3),
+                ),
+            )
         }
         this.extras = collectionExtras(collection.id)
     }
