@@ -133,6 +133,13 @@ def main():
     server = ThreadingHTTPServer(("0.0.0.0", 2283), Immich)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("wait-for-device")
+    # "Boot completed" comes seconds before shared storage accepts files (run 51734494443), so try a real one.
+    for _ in range(120):
+        if "ok" in adb("shell", "mkdir -p /sdcard/Pictures && touch /sdcard/Pictures/ready.tmp && rm /sdcard/Pictures/ready.tmp && echo ok"):
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("shared storage never accepted a file")
     for name, folder in {"shared": "Pictures/Trips", "phone1": "Pictures/Trips", "wa1": "Pictures/WhatsApp Images",
                          "cam1": "DCIM/Camera"}.items():
         with open(f"{name}.jpg", "wb") as image:
