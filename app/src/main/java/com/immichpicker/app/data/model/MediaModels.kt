@@ -1,6 +1,8 @@
 package com.immichpicker.app.data.model
 
 import android.net.Uri
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 enum class MediaType {
     IMAGE,
@@ -80,11 +82,12 @@ data class PickerRequest(
     }
 }
 
+@Serializable
 data class MediaItem(
     val id: String,
     val remoteId: String? = null,
     val localId: Long? = null,
-    val localUri: Uri? = null,
+    @Transient val localUri: Uri? = null,
     val displayName: String,
     val mimeType: String,
     val type: MediaType,
@@ -110,6 +113,7 @@ data class MediaItem(
     val hasRemoteFile: Boolean get() = remoteId != null
 }
 
+@Serializable
 data class RemoteAlbum(
     val id: String,
     val name: String,
@@ -130,6 +134,7 @@ data class LocalFolder(
     val latestTimestampMs: Long
 )
 
+@Serializable
 data class PersonItem(
     val id: String,
     val name: String,

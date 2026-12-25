@@ -1,9 +1,11 @@
 package com.immichpicker.app.provider
 
 import android.content.Context
+import com.immichpicker.app.data.local.SavedLists
 import com.immichpicker.app.data.model.MediaItem
 import com.immichpicker.app.data.model.MediaType
 import com.immichpicker.app.data.repository.MediaRepository
+import java.io.File
 
 /** One page of a phone folder, with the token for the next one. */
 data class FolderPage(val items: List<MediaItem>, val nextToken: String?)
@@ -17,12 +19,19 @@ data class FolderPage(val items: List<MediaItem>, val nextToken: String?)
  */
 class PickerFolders(context: Context, private val repository: MediaRepository) {
     val device = DeviceFolders(context)
+    private val savedFolders = SavedLists(
+        File(repository.savedListsDir, "folders.json"),
+        DeviceFolder.serializer(),
+        repository.backgroundScope,
+    )
 
     suspend fun albums(mimeTypes: List<String>?, onFailure: (Throwable) -> Unit): List<PickerAlbum> =
         PickerAlbums.merge(
-            cloud = repository.loadRemoteAlbums().onFailure(onFailure).getOrDefault(emptyList())
+            cloud = repository.albumsAtOnce().onFailure(onFailure).getOrDefault(emptyList())
                 .filter { it.assetCount > 0 },
-            folders = runCatching { device.folders(mimeTypes) }.onFailure(onFailure).getOrDefault(emptyList()),
+            folders = savedFolders.get("${device.access()} $mimeTypes", FRESH_FOLDERS_WAIT_MS) {
+                runCatching { device.folders(mimeTypes) }
+            }.onFailure(onFailure).getOrDefault(emptyList()),
         )
 
     suspend fun page(
@@ -66,5 +75,8 @@ class PickerFolders(context: Context, private val repository: MediaRepository) {
     private companion object {
         const val DEVICE_PAGE = "device:"
         const val CLOUD_PAGE = "cloud:"
+
+        // A photo taken a moment ago should still show; past this, last time's folders are shown instead.
+        const val FRESH_FOLDERS_WAIT_MS = 200L
     }
 }

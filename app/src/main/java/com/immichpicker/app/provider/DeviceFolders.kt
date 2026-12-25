@@ -145,6 +145,9 @@ class DeviceFolders(context: Context) {
         }
     }
 
+    /** Which photo permissions are held; part of the saved list's key, so granting one shows new folders at once. */
+    fun access(): String = readableCollections().joinToString { if (it.second) "video" else "image" }
+
     private fun isGranted(permission: String) =
         ContextCompat.checkSelfPermission(appContext, permission) == PackageManager.PERMISSION_GRANTED
 

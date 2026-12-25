@@ -2,7 +2,7 @@
 
 ## CURRENT STATE / NEXT STEP
 Goal: v1.0.1 plus (1) one-tap access button through Shizuku, (2) failed searches reported as failures, (3) phone folders and Immich albums in one list.
-State: owner.2 built (run 51736361627) and given to the owner 2026-12-25 untested on their request. owner.1 session SEEN WORKING: sign-in, Cloud Settings, mixed photos, albums, picking a server-only photo. NEXT: live session on owner.2: press Allow with Shizuku by hand, read device_config back, restart, check the status text.
+State: owner.2 session SEEN: "Allow with Shizuku" shows, asks, saves; Android list = com.immichpicker.app; restart and status re-check not tested (owner stopped the test). owner.3 = saved lists (SavedLists, SavedAlbumPages) + slide-up of our own window. Android picker itself: its window, animation and look cannot be changed or replaced by us (our PICK_IMAGES filter is capped to priority 0, Google has 100-110; shell may not disable its component; read in AOSP 2026-12-25). Embedded picker in our own sheet is possible only where our app is the one opened (ACTION_PICK, choosers, its icon); needs AGP 9.3.1+, compileSdk 37.1 (now 8.11.2 / 36). NEXT: build owner.3, give the link, owner decides on embedded.
 
 ## Plan (each step and the check that proves it)
 1. Button: port of upstream v0.5.2 DeviceConfigUserService + Shizuku API 13.1.5. Check: real Shizuku 13.6.0 on the emulator, Maestro presses the button, then `device_config get` returns com.immichpicker.app in both namespaces.

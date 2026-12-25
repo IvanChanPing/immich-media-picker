@@ -76,6 +76,8 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         }
         result.putParcelable(MediaCollectionInfo.ACCOUNT_CONFIGURATION_INTENT, configIntent)
 
+        app.repository.prepareLists()
+
         val collectionId = app.preferences.getCloudCollectionId()
         if (config.isConfigured && !collectionId.isNullOrBlank()) {
             val accountLabel = when {
@@ -219,6 +221,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
 
         return runBlocking {
             val started = SystemClock.elapsedRealtime()
+            val fromSaved = app.repository.lastAlbums().isNotEmpty()
             val failures = mutableListOf<String>()
             val albums = folders(app).albums(extras.getStringArray(Intent.EXTRA_MIME_TYPES)?.toList()) {
                 Log.w(TAG, "Album list incomplete: ${it.message}")
@@ -237,7 +240,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
             SearchDiag.report(
                 context,
                 "albums phone=${albums.count { it.cloudAlbumId == null }} cloud=${albums.count { it.bucketId == null }} " +
-                    "both=${albums.count { it.bucketId != null && it.cloudAlbumId != null }} errors=$failures " +
+                    "both=${albums.count { it.bucketId != null && it.cloudAlbumId != null }} errors=$failures saved=$fromSaved " +
                     "ms=${SystemClock.elapsedRealtime() - started}"
             )
             cursor.extras = Bundle().apply {
@@ -259,7 +262,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         val cursor = MatrixCursor(MEDIA_CATEGORY_PROJECTION)
         if (parentCategoryId.isNullOrEmpty()) {
             runBlockingCancellable(cancellationSignal) {
-                val people = app.repository.loadPeople().getOrDefault(emptyList())
+                val people = app.repository.peopleAtOnce().getOrDefault(emptyList())
                 if (people.isNotEmpty()) {
                     cursor.newRow().apply {
                         add(MediaCategoryColumns.ID, CATEGORY_PEOPLE_ID)
@@ -294,7 +297,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         val cursor = MatrixCursor(MEDIA_SET_PROJECTION)
         if (mediaCategoryId == CATEGORY_PEOPLE_ID) {
             runBlockingCancellable(cancellationSignal) {
-                val people = app.repository.loadPeople().getOrDefault(emptyList())
+                val people = app.repository.peopleAtOnce().getOrDefault(emptyList())
                 for (person in people) {
                     cursor.newRow().apply {
                         add(MediaSetColumns.ID, "$PERSON_SET_PREFIX${person.id}")
@@ -390,7 +393,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                         .map { it.toPersonItem(baseUrl) }
                 }.getOrDefault(emptyList())
             } else {
-                app.repository.loadPeople().getOrDefault(emptyList()).filter { it.name.isNotBlank() }.take(8)
+                app.repository.peopleAtOnce().getOrDefault(emptyList()).filter { it.name.isNotBlank() }.take(8)
             }
             for (person in people.take(8)) {
                 cursor.newRow().apply {
@@ -402,7 +405,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
             }
 
             // 2. Remote Album suggestions
-            val albums = app.repository.loadRemoteAlbums().getOrDefault(emptyList())
+            val albums = app.repository.albumsAtOnce().getOrDefault(emptyList())
                 .filter { album ->
                     album.assetCount > 0 &&
                         !album.thumbnailAssetId.isNullOrBlank() &&

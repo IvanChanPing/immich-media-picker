@@ -9,6 +9,9 @@ import com.immichpicker.app.data.api.SearchMetadataRequestDto
 import com.immichpicker.app.data.api.SearchSmartRequestDto
 import com.immichpicker.app.data.dedup.MediaDeduplicator
 import com.immichpicker.app.data.local.LocalMediaScanner
+import com.immichpicker.app.data.local.SavedAlbumPage
+import com.immichpicker.app.data.local.SavedAlbumPages
+import com.immichpicker.app.data.local.SavedLists
 import com.immichpicker.app.data.mapper.ImmichMapper.toMediaItem
 import com.immichpicker.app.data.mapper.ImmichMapper.toPersonItem
 import com.immichpicker.app.data.mapper.ImmichMapper.toRemoteAlbum
@@ -19,9 +22,12 @@ import com.immichpicker.app.data.model.PersonItem
 import com.immichpicker.app.data.model.RemoteAlbum
 import com.immichpicker.app.data.model.SearchMode
 import com.immichpicker.app.data.prefs.ImmichPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -55,6 +61,13 @@ class MediaRepository(
     val apiClient: ImmichApiClient,
     private val localScanner: LocalMediaScanner
 ) {
+    /** Loads that carry on after the picker got its answer from a saved list. */
+    val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val savedListsDir = File(context.cacheDir, "saved_lists")
+    private val savedAlbums = SavedLists(File(savedListsDir, "albums.json"), RemoteAlbum.serializer(), backgroundScope)
+    private val savedPeople = SavedLists(File(savedListsDir, "people.json"), PersonItem.serializer(), backgroundScope)
+    private val savedAlbumPages = SavedAlbumPages(File(savedListsDir, "album_pages"))
+
     @Volatile
     private var cachedLocalItems: List<MediaItem> = emptyList()
 
@@ -203,7 +216,35 @@ class MediaRepository(
         }
     }
 
-    suspend fun loadRemoteAlbums(): Result<List<RemoteAlbum>> {
+    /** Changes with the account and with "Full Re-Sync", so neither can show an old list. */
+    private fun accountKey(): String = preferences.getCloudCollectionId().orEmpty()
+
+    /** The album list as it was last time, at once; a newer one is loaded in the background. */
+    suspend fun albumsAtOnce(): Result<List<RemoteAlbum>> = savedAlbums.get(accountKey()) { fetchRemoteAlbums() }
+
+    /** The people list as it was last time, at once; a newer one is loaded in the background. */
+    suspend fun peopleAtOnce(): Result<List<PersonItem>> = savedPeople.get(accountKey()) { fetchPeople() }
+
+    fun lastAlbums(): List<RemoteAlbum> = savedAlbums.peek(accountKey()).orEmpty()
+
+    fun lastPeople(): List<PersonItem> = savedPeople.peek(accountKey()).orEmpty()
+
+    /** Called when the picker opens, so the lists are already new by the time albums are looked at. */
+    fun prepareLists() {
+        if (!preferences.config.value.isConfigured) return
+        backgroundScope.launch { albumsAtOnce() }
+        backgroundScope.launch { peopleAtOnce() }
+    }
+
+    fun clearSavedLists() {
+        savedAlbums.clear()
+        savedPeople.clear()
+        savedListsDir.deleteRecursively()
+    }
+
+    suspend fun loadRemoteAlbums(): Result<List<RemoteAlbum>> = savedAlbums.reload(accountKey()) { fetchRemoteAlbums() }
+
+    private suspend fun fetchRemoteAlbums(): Result<List<RemoteAlbum>> {
         val config = preferences.config.value
         if (!config.isConfigured) return Result.success(emptyList())
         return runCatching {
@@ -222,6 +263,13 @@ class MediaRepository(
         val config = preferences.config.value
         if (!config.isConfigured) return PagedMediaResult(emptyList(), null)
 
+        val version = lastAlbums().firstOrNull { it.id == albumId }?.let { "${it.updatedAtMs}-${it.assetCount}" }
+        val pageName = "$albumId-$page-${apiTypeParam(allowImages, allowVideos) ?: "ALL"}"
+        val saved = version?.let { savedAlbumPages.read(pageName, it) }
+        if (saved != null) {
+            return PagedMediaResult(attachLocalMatches(saved.items, allowImages, allowVideos), saved.nextPage)
+        }
+
         return runCatching {
             if (page == 1) {
                 val detail = runCatching { apiClient.getAlbumDetail(albumId) }.getOrNull()
@@ -231,6 +279,7 @@ class MediaRepository(
                         .map { it.toMediaItem(config.serverUrl) }
                         .filter { (it.type == MediaType.IMAGE && allowImages) || (it.type == MediaType.VIDEO && allowVideos) }
                         .sortedByDescending { it.timestampMs }
+                    if (version != null && mapped.isNotEmpty()) savedAlbumPages.write(pageName, SavedAlbumPage(version, mapped, null))
                     val linked = attachLocalMatches(mapped, allowImages, allowVideos)
                     return@runCatching PagedMediaResult(items = linked, nextPage = null)
                 }
@@ -251,15 +300,18 @@ class MediaRepository(
                 .filterNot { it.isTrashed }
                 .map { it.toMediaItem(config.serverUrl) }
                 .filter { (it.type == MediaType.IMAGE && allowImages) || (it.type == MediaType.VIDEO && allowVideos) }
-            val linked = attachLocalMatches(mapped, allowImages, allowVideos)
             val next = parseNextPage(response.nextPage, page, response.items.size, pageSize)
+            if (version != null && mapped.isNotEmpty()) savedAlbumPages.write(pageName, SavedAlbumPage(version, mapped, next))
+            val linked = attachLocalMatches(mapped, allowImages, allowVideos)
             PagedMediaResult(items = linked, nextPage = next)
         }.getOrElse { err ->
             PagedMediaResult(emptyList(), null, err.message ?: "Failed to load album")
         }
     }
 
-    suspend fun loadPeople(): Result<List<PersonItem>> {
+    suspend fun loadPeople(): Result<List<PersonItem>> = savedPeople.reload(accountKey()) { fetchPeople() }
+
+    private suspend fun fetchPeople(): Result<List<PersonItem>> {
         val config = preferences.config.value
         if (!config.isConfigured) return Result.success(emptyList())
         return runCatching {

@@ -38,7 +38,7 @@ jobs:
           profile: pixel_7
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: python3 tools/live_session.py apks/immich-picker-1.0.1-owner.2.apk shizuku.apk
+          script: python3 tools/live_session.py apks/immich-picker-1.0.1-owner.3.apk shizuku.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -4,5 +4,14 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowAnimationStyle">@style/Animation.ImmichMediaPicker</item>
+    </style>
+
+    <!-- Opened by another app, the picker slides up over it and slides back down when it closes. -->
+    <style name="Animation.ImmichMediaPicker" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/picker_slide_up</item>
+        <item name="android:activityOpenExitAnimation">@anim/picker_stay</item>
+        <item name="android:activityCloseEnterAnimation">@anim/picker_stay</item>
+        <item name="android:activityCloseExitAnimation">@anim/picker_slide_down</item>
     </style>
 </resources>

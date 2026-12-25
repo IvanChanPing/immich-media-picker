@@ -1,9 +1,11 @@
 package com.immichpicker.app.provider
 
 import com.immichpicker.app.data.model.RemoteAlbum
+import kotlinx.serialization.Serializable
 import java.util.Locale
 
 /** One phone folder that holds photos or videos, as MediaStore reports it. */
+@Serializable
 data class DeviceFolder(
     val bucketId: Long,
     val name: String,

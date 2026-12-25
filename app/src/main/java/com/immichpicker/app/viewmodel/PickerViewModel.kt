@@ -441,7 +441,13 @@ class PickerViewModel(
     fun loadAlbums(forceLocalScan: Boolean = true) {
         viewModelScope.launch {
             val req = _uiState.value.request
-            _uiState.update { it.copy(albumsLoading = true, albumsError = null) }
+            _uiState.update {
+                it.copy(
+                    remoteAlbums = it.remoteAlbums.ifEmpty { repository.lastAlbums() },
+                    albumsLoading = true,
+                    albumsError = null
+                )
+            }
             val folders = repository.getLocalFolders(req.allowImages, req.allowVideos, forceLocalScan)
             val remoteResult = repository.loadRemoteAlbums()
             _uiState.update {
@@ -457,7 +463,13 @@ class PickerViewModel(
 
     fun loadPeople() {
         viewModelScope.launch {
-            _uiState.update { it.copy(peopleLoading = true, peopleError = null) }
+            _uiState.update {
+                it.copy(
+                    people = it.people.ifEmpty { repository.lastPeople() },
+                    peopleLoading = true,
+                    peopleError = null
+                )
+            }
             val result = repository.loadPeople()
             _uiState.update {
                 it.copy(
@@ -872,6 +884,7 @@ class PickerViewModel(
 
     fun disconnectServer() {
         repository.preferences.clearCredentials()
+        repository.clearSavedLists()
         repository.notifyCloudMediaChanged(fullResync = true)
         remoteTimelineBuffer.clear()
         remoteFavoritesBuffer.clear()
