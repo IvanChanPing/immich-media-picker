@@ -1,0 +1,20 @@
+# Presses the one-tap access button with the real Shizuku app running.
+appId: com.immichpicker.app
+---
+- launchApp:
+    arguments:
+      com.immichpicker.app.EXTRA_OPEN_SETTINGS: true
+- scrollUntilVisible:
+    element: "Allow with Shizuku"
+    timeout: 60000
+- takeScreenshot: 1-button
+- tapOn: "Allow with Shizuku"
+- extendedWaitUntil:
+    visible: "Allow all the time"
+    timeout: 30000
+- takeScreenshot: 1-shizuku-asks
+- tapOn: "Allow all the time"
+- extendedWaitUntil:
+    visible: "Access saved.*"
+    timeout: 40000
+- takeScreenshot: 1-saved

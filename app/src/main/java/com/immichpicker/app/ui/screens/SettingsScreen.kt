@@ -45,19 +45,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.immichpicker.app.activation.ShizukuAccess
 import com.immichpicker.app.data.model.AuthMode
 import com.immichpicker.app.data.model.ServerConfig
 import com.immichpicker.app.provider.CloudProviderStatus
@@ -342,7 +346,7 @@ fun SettingsScreen(
                         cloudProviderStatus?.isSupportedBySystem == true ->
                             "Allowed by system. Select \"Immich Picker\" in Cloud media settings inside Android Photo Picker."
                         else ->
-                            "Not yet allowlisted in Android Photo Picker. Allowlist ${cloudProviderStatus?.authority?.substringBefore(".cloudmedia") ?: "this app"} via ADB device_config."
+                            "Not yet allowlisted in Android Photo Picker. Use the button below, or ADB device_config with ${cloudProviderStatus?.authority?.substringBefore(".cloudmedia") ?: "this app"}."
                     }
                     Text(
                         text = statusLine,
@@ -353,6 +357,9 @@ fun SettingsScreen(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+                    if (cloudProviderStatus?.isSupportedBySystem != true) {
+                        ShizukuAccessButton()
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onTestSystemPicker,
@@ -466,4 +473,39 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** Allows this app in Android's photo picker without a computer. */
+@Composable
+private fun ShizukuAccessButton() {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val access = remember { ShizukuAccess(context, scope) }
+    DisposableEffect(access) {
+        access.start()
+        onDispose { access.stop() }
+    }
+    Button(
+        onClick = access::onClick,
+        enabled = !access.running,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            when {
+                access.running -> "Allowing…"
+                access.available -> "Allow with Shizuku"
+                else -> "Open Shizuku"
+            }
+        )
+    }
+    Text(
+        text = access.message
+            ?: if (access.available) {
+                "Allows Immich Picker in Android's photo picker. No computer needed."
+            } else {
+                "Start Shizuku, then come back here to allow access without a computer."
+            },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }

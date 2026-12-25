@@ -38,7 +38,9 @@ data class UnifiedSearchResult(
     val items: List<MediaItem>,
     val matchingPeople: List<PersonItem>,
     val nextPage: Int?,
-    val remoteError: String? = null
+    val remoteError: String? = null,
+    /** Set whenever the main server request failed, even if phone photos matched. */
+    val remoteFailure: String? = null
 )
 
 data class ResolvedMediaUri(
@@ -560,7 +562,8 @@ class MediaRepository(
             items = mergedSearch,
             matchingPeople = peopleDeferred.await(),
             nextPage = if (maxRemoteResults == null) nextPage else null,
-            remoteError = if (mergedSearch.isEmpty()) remoteError else null
+            remoteError = if (mergedSearch.isEmpty()) remoteError else null,
+            remoteFailure = remoteError
         )
     }
 

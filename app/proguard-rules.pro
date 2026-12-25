@@ -25,3 +25,6 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn okhttp3.internal.platform.**
+
+# Shizuku starts this service by class name in a separate process.
+-keep class com.immichpicker.app.activation.DeviceConfigUserService { *; }

@@ -1,0 +1,35 @@
+# Runs in Android's own photo picker, already opened by picker_test.py.
+appId: com.immichpicker.app
+---
+- extendedWaitUntil:
+    visible: "Collections|Albums"
+    timeout: 60000
+- tapOn: "Collections|Albums"
+- scrollUntilVisible:
+    element: "WhatsApp Images"
+    timeout: 60000
+- takeScreenshot: 3-phone-folders
+- scrollUntilVisible:
+    element: "Cloud Only"
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Camera \\(cloud\\)"
+    timeout: 60000
+- takeScreenshot: 3-immich-albums
+- scrollUntilVisible:
+    element: "Trips"
+    direction: UP
+    timeout: 60000
+- assertNotVisible:
+    text: "Trips"
+    index: 1
+- tapOn: "Trips"
+- extendedWaitUntil:
+    visible:
+      text: ".*taken on.*"
+      index: 2
+    timeout: 60000
+- assertNotVisible:
+    text: ".*taken on.*"
+    index: 3
+- takeScreenshot: 3-trips

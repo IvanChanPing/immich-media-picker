@@ -10,7 +10,9 @@ import android.graphics.Point
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.CloudMediaProvider
 import android.provider.CloudMediaProviderContract
 import android.provider.CloudMediaProviderContract.AlbumColumns
@@ -29,6 +31,7 @@ import com.immichpicker.app.data.model.MediaItem
 import com.immichpicker.app.data.model.MediaType
 import com.immichpicker.app.data.model.SearchMode
 import com.immichpicker.app.data.repository.MediaRepository
+import com.immichpicker.app.diag.SearchDiag
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -119,6 +122,18 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         // Case 1: Specific remote album query
         if (!albumId.isNullOrBlank()) {
             honoredArgs.add(CloudMediaProviderContract.EXTRA_ALBUM_ID)
+            if (albumId.startsWith(PickerAlbums.FOLDER_PREFIX)) {
+                val folderPage = runBlocking {
+                    folders(app).page(albumId, pageToken, pageSize, allowImages, allowVideos)
+                }
+                return buildMediaCursor(
+                    items = folderPage.items,
+                    collectionId = collectionId,
+                    syncGeneration = currentSyncGen,
+                    nextPageToken = folderPage.nextToken,
+                    honoredArgs = honoredArgs
+                )
+            }
             return runBlocking {
                 val res = app.repository.loadAlbumAssets(
                     albumId = albumId,
@@ -178,6 +193,13 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         val app = appOrNull()
         val collectionId = app?.preferences?.getCloudCollectionId()
         val cursor = MatrixCursor(arrayOf(MediaColumns.ID))
+        // Phone photos handed out through folders and deleted since would stay behind as blank tiles.
+        if (app != null) {
+            runCatching { folders(app).device.vanished() }
+                .onFailure { Log.w(TAG, "Phone deletion check failed: ${it.message}") }
+                .getOrDefault(emptyList())
+                .forEach { cursor.addRow(arrayOf<Any?>(it)) }
+        }
         cursor.extras = Bundle().apply {
             if (!collectionId.isNullOrBlank()) {
                 putString(CloudMediaProviderContract.EXTRA_MEDIA_COLLECTION_ID, collectionId)
@@ -196,19 +218,28 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         if (collectionId.isNullOrBlank()) return emptyAlbumsCursor(null)
 
         return runBlocking {
-            val albums = app.repository.loadRemoteAlbums().getOrDefault(emptyList())
+            val started = SystemClock.elapsedRealtime()
+            val failures = mutableListOf<String>()
+            val albums = folders(app).albums(extras.getStringArray(Intent.EXTRA_MIME_TYPES)?.toList()) {
+                Log.w(TAG, "Album list incomplete: ${it.message}")
+                failures += it.javaClass.simpleName
+            }
             val cursor = MatrixCursor(ALBUM_PROJECTION)
             for (album in albums) {
-                val coverId = album.thumbnailAssetId
-                if (album.assetCount <= 0 || coverId.isNullOrBlank()) continue
                 cursor.newRow().apply {
                     add(AlbumColumns.ID, album.id)
                     add(AlbumColumns.DISPLAY_NAME, album.name)
-                    add(AlbumColumns.DATE_TAKEN_MILLIS, album.updatedAtMs.coerceAtLeast(1L))
-                    add(AlbumColumns.MEDIA_COVER_ID, coverId)
-                    add(AlbumColumns.MEDIA_COUNT, album.assetCount.toLong())
+                    add(AlbumColumns.DATE_TAKEN_MILLIS, album.dateMillis.coerceAtLeast(1L))
+                    add(AlbumColumns.MEDIA_COVER_ID, album.coverMediaId)
+                    add(AlbumColumns.MEDIA_COUNT, album.itemCount.toLong())
                 }
             }
+            SearchDiag.report(
+                context,
+                "albums phone=${albums.count { it.cloudAlbumId == null }} cloud=${albums.count { it.bucketId == null }} " +
+                    "both=${albums.count { it.bucketId != null && it.cloudAlbumId != null }} errors=$failures " +
+                    "ms=${SystemClock.elapsedRealtime() - started}"
+            )
             cursor.extras = Bundle().apply {
                 putString(CloudMediaProviderContract.EXTRA_MEDIA_COLLECTION_ID, collectionId)
             }
@@ -302,7 +333,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
             honoredArgs.add(Intent.EXTRA_MIME_TYPES)
         }
 
-        return runBlockingCancellable(cancellationSignal) {
+        return answerOrFail(cancellationSignal) {
             val res = when {
                 mediaSetId.startsWith(PERSON_SET_PREFIX) -> {
                     val personId = mediaSetId.removePrefix(PERSON_SET_PREFIX)
@@ -326,6 +357,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                 else -> null
             }
 
+            res?.remoteError?.let { error(it) }
             buildMediaCursor(
                 items = res?.items.orEmpty(),
                 collectionId = collectionId,
@@ -333,7 +365,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                 nextPageToken = res?.nextPage?.toString(),
                 honoredArgs = honoredArgs
             )
-        } ?: emptyMediaCursor(collectionId)
+        }
     }
 
     override fun onQuerySearchSuggestions(
@@ -437,7 +469,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
             honoredArgs.add(Intent.EXTRA_MIME_TYPES)
         }
 
-        return runBlockingCancellable(cancellationSignal) {
+        return answerOrFail(cancellationSignal) {
             // Smart AI search + filename hits
             val smart = app.repository.searchUnified(
                 query = query,
@@ -446,6 +478,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                 allowVideos = allowVideos,
                 maxRemoteResults = MediaRepository.SYSTEM_PICKER_SEARCH_LIMIT
             )
+            smart.remoteFailure?.let { error(it) }
             // Keep remote & synced items (CloudMediaProvider only serves cloud IDs; local-only items are already searched by Android MediaProvider)
             var cloudItems = smart.items.filter { !it.remoteId.isNullOrBlank() }
 
@@ -458,6 +491,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                     allowVideos = allowVideos,
                     maxRemoteResults = MediaRepository.SYSTEM_PICKER_SEARCH_LIMIT
                 )
+                meta.remoteFailure?.let { error(it) }
                 cloudItems = meta.items.filter { !it.remoteId.isNullOrBlank() }
             }
             if (cloudItems.isEmpty()) {
@@ -468,9 +502,11 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                     allowVideos = allowVideos,
                     maxRemoteResults = MediaRepository.SYSTEM_PICKER_SEARCH_LIMIT
                 )
+                ocr.remoteFailure?.let { error(it) }
                 cloudItems = ocr.items.filter { !it.remoteId.isNullOrBlank() }
             }
 
+            SearchDiag.report(context, "search ok results=${cloudItems.size}")
             buildMediaCursor(
                 items = cloudItems,
                 collectionId = collectionId,
@@ -478,7 +514,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
                 nextPageToken = null,
                 honoredArgs = honoredArgs
             )
-        } ?: emptyMediaCursor(collectionId)
+        }
     }
 
     override fun onOpenPreview(
@@ -490,6 +526,11 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         val ctx = context ?: throw FileNotFoundException("No context")
         val app = appOrNull() ?: throw FileNotFoundException("App not ready")
         val thumbDir = File(ctx.cacheDir, "cloud_thumbs").apply { mkdirs() }
+
+        if (DeviceFolders.isDeviceMedia(mediaId)) {
+            val thumbnailOnly = extras?.getBoolean(CloudMediaProviderContract.EXTRA_PREVIEW_THUMBNAIL, true) != false
+            return folders(app).device.openPreview(mediaId, size, thumbnailOnly, cancellationSignal)
+        }
 
         if (mediaId.startsWith(PERSON_THUMB_PREFIX)) {
             val personId = mediaId.removePrefix(PERSON_THUMB_PREFIX)
@@ -530,6 +571,7 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         cancellationSignal: CancellationSignal?
     ): ParcelFileDescriptor {
         val app = appOrNull() ?: throw FileNotFoundException("App not ready")
+        if (DeviceFolders.isDeviceMedia(mediaId)) return folders(app).device.openOriginal(mediaId, cancellationSignal)
         val downloaded = runBlockingCancellable(cancellationSignal) {
             val info = runCatching { app.apiClient.getAssetInfo(mediaId) }.getOrNull()
             val fileName = info?.originalFileName?.ifBlank { "$mediaId.jpg" } ?: "$mediaId.jpg"
@@ -592,6 +634,34 @@ class ImmichCloudMediaProvider : CloudMediaProvider() {
         val img = wildcard || lower.any { it.startsWith("image/") }
         val vid = wildcard || lower.any { it.startsWith("video/") }
         return if (!img && !vid) true to true else img to vid
+    }
+
+    @Volatile
+    private var pickerFolders: PickerFolders? = null
+
+    private fun folders(app: ImmichPickerApplication): PickerFolders = pickerFolders ?: synchronized(this) {
+        pickerFolders ?: PickerFolders(app, app.repository).also { pickerFolders = it }
+    }
+
+    /**
+     * Android's picker stores an empty reply to a search as a finished search and never asks for the
+     * same words again. A failed or cancelled request must therefore reach it as an error, not as
+     * "no results", so that the next search asks the server again.
+     */
+    private fun <T> answerOrFail(signal: CancellationSignal?, block: suspend () -> T): T {
+        return try {
+            runBlocking {
+                val job = coroutineContext[Job]
+                signal?.setOnCancelListener { job?.cancel() }
+                block()
+            }
+        } catch (_: CancellationException) {
+            throw OperationCanceledException("Picker request cancelled")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Picker request failed: ${t.message}")
+            SearchDiag.report(context, "search failed error=${t.javaClass.simpleName}")
+            throw IllegalStateException("Immich request failed: ${t.message}")
+        }
     }
 
     private fun <T> runBlockingCancellable(

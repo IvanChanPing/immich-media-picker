@@ -18,6 +18,12 @@ android {
         targetSdk = 36
         versionCode = releaseVersionCode
         versionName = releaseVersionName
+        // Outcome counts only, never search text. Blank unless the owner's build sets it, which disables reporting.
+        buildConfigField(
+            "String",
+            "SEARCH_DIAG_ENDPOINT",
+            "\"${providers.environmentVariable("SEARCH_DIAG_ENDPOINT").orNull.orEmpty()}\"",
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -67,6 +73,7 @@ android {
     }
 
     buildFeatures {
+        aidl = true
         compose = true
         buildConfig = true
     }
@@ -110,6 +117,14 @@ dependencies {
     // Image loading (Coil 3 + OkHttp)
     implementation("io.coil-kt.coil3:coil-compose:3.1.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
+
+    // One-tap access button
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     // Unit testing
     testImplementation("junit:junit:4.13.2")
