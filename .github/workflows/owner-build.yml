@@ -37,15 +37,15 @@ jobs:
           SEARCH_DIAG_ENDPOINT: ${{ secrets.SEARCH_DIAG_ENDPOINT }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleRelease -PversionName=1.0.1-owner.1 -PversionCode=1000101
+          ./gradlew testDebugUnitTest assembleRelease -PversionName=1.0.1-owner.2 -PversionCode=1000102
           SEARCH_DIAG_ENDPOINT= ./gradlew assembleDebug assembleDebugAndroidTest
       - name: Verify signer
         run: |
           set -euo pipefail
           mkdir out
-          cp app/build/outputs/apk/release/app-release.apk out/immich-picker-1.0.1-owner.1.apk
+          cp app/build/outputs/apk/release/app-release.apk out/immich-picker-1.0.1-owner.2.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk out/
-          "$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -1)" verify --print-certs out/immich-picker-1.0.1-owner.1.apk | tee signer.txt
+          "$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -1)" verify --print-certs out/immich-picker-1.0.1-owner.2.apk | tee signer.txt
           grep -qi 1d2b21d1 signer.txt
       - uses: actions/upload-artifact@v4
         with:

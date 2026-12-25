@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.refreshCloudProviderStatus()
         val updated = evaluateMediaPermissionStatus()
         if (updated != permissionStatus) {
             permissionStatus = updated

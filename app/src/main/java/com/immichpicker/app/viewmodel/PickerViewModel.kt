@@ -21,6 +21,7 @@ import com.immichpicker.app.provider.CloudMediaSyncHelper
 import com.immichpicker.app.provider.CloudProviderStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -287,6 +288,14 @@ class PickerViewModel(
                 cacheSizeBytes = repository.getDownloadCacheSizeBytes(),
                 cloudProviderStatus = repository.getCloudProviderStatus()
             )
+        }
+    }
+
+    /** Re-checks whether Android uses this app, e.g. after the user comes back from Cloud Settings. */
+    fun refreshCloudProviderStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val status = repository.getCloudProviderStatus()
+            _uiState.update { it.copy(cloudProviderStatus = status) }
         }
     }
 

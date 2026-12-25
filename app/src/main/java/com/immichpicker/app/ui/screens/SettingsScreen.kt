@@ -343,10 +343,8 @@ fun SettingsScreen(
                     val statusLine = when {
                         cloudProviderStatus?.isSelectedAsCurrent == true ->
                             "Active in Android Photo Picker! Albums, Favorites, People, Search & deduplicated media sync natively."
-                        cloudProviderStatus?.isSupportedBySystem == true ->
-                            "Allowed by system. Select \"Immich Picker\" in Cloud media settings inside Android Photo Picker."
                         else ->
-                            "Not yet allowlisted in Android Photo Picker. Use the button below, or ADB device_config with ${cloudProviderStatus?.authority?.substringBefore(".cloudmedia") ?: "this app"}."
+                            "Not active in Android Photo Picker yet. Allow it with the button below, restart the phone once, then choose Immich Picker in Cloud Settings."
                     }
                     Text(
                         text = statusLine,
@@ -357,7 +355,9 @@ fun SettingsScreen(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
-                    if (cloudProviderStatus?.isSupportedBySystem != true) {
+                    // Not tied to isSupportedBySystem: Android answers "supported" for every installed provider,
+                    // allowed or not (PickerSyncController.isProviderSupported skips the allowlist).
+                    if (cloudProviderStatus?.isSelectedAsCurrent != true) {
                         ShizukuAccessButton()
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
