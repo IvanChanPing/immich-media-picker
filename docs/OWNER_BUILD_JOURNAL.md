@@ -2,7 +2,7 @@
 
 ## CURRENT STATE / NEXT STEP
 Goal: v1.0.1 plus (1) one-tap access button through Shizuku, (2) failed searches reported as failures, (3) phone folders and Immich albums in one list.
-State: code written on branch build/1.0.1-owner, not yet built. NEXT: CI "Owner signed build", read its result, fix, serve the APK.
+State: run 51731431420 built green, search test passed, stopped at the access button (hidden: emulator said already allowed). NEXT: owner OK for a look-only run with another package on the allowlist.
 
 ## Plan (each step and the check that proves it)
 1. Button: port of upstream v0.5.2 DeviceConfigUserService + Shizuku API 13.1.5. Check: real Shizuku 13.6.0 on the emulator, Maestro presses the button, then `device_config get` returns com.immichpicker.app in both namespaces.

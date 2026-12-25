@@ -1,10 +1,12 @@
-"""Tests the owner build on an emulator: a mock Immich server here, every tap done by Maestro.
+"""Sets up an emulator with a mock Immich server, then waits for one action at a time from a person. It never taps by itself.
+
+Other end: the `emu` tool. Every action is answered with a picture and the list of what is on the screen.
 
 Phone:  Pictures/Trips (shared, phone1), Pictures/WhatsApp Images (wa1), DCIM/Camera (cam1)
 Immich: Trips (shared, cloud1), Cloud Only (cloud2), Camera (cloud3); four people
-Expect: Trips once with 3 photos, WhatsApp Images, Cloud Only, "Camera (cloud)" on the first page.
+Good result: Trips once with 3 photos, WhatsApp Images, Cloud Only, "Camera (cloud)" on the first page.
 """
-import io, json, os, re, subprocess, sys, threading, time
+import io, json, os, re, shlex, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image, ImageDraw
 
@@ -87,16 +89,47 @@ def adb(*args, check=False):
     return result.stdout
 
 
-def maestro(flow):
-    print(f"--- {flow}", flush=True)
-    done = subprocess.run(["maestro", "test", "--test-output-dir", OUT, f"tools/maestro/{flow}.yaml"])
-    if done.returncode:
-        with open(f"{OUT}/failed-{flow}.png", "wb") as image:
-            image.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
-        raise SystemExit(f"FAIL: {flow}")
+BOX = os.environ["LIVE_BOX"]
+
+
+def upload(path, name):
+    subprocess.run(["curl", "-sf", "-m", "30", "-o", "/dev/null", "-F", f"file=@{path};filename={name}", f"{BOX}/vol-upload/upload"])
+
+
+def command():
+    """The one pending action as (number, adb arguments)."""
+    try:
+        with urllib.request.urlopen(f"{BOX}/trackers/static/emucmd.txt?t={time.time()}", timeout=10) as r:
+            number, _, rest = r.read().decode().strip().partition(" ")
+            return int(number), shlex.split(rest)
+    except (OSError, ValueError):
+        return 0, []
+
+
+def answer(number, text):
+    adb("wait-for-device")
+    time.sleep(1.5)
+    with open("s.png", "wb") as image:
+        image.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+    for _ in range(4):
+        adb("shell", "rm", "-f", "/sdcard/s.xml")  # a failed dump must never show the previous screen
+        adb("shell", "uiautomator", "dump", "/sdcard/s.xml")
+        xml = adb("exec-out", "cat", "/sdcard/s.xml")
+        if "<node" in xml:
+            break
+        time.sleep(1)
+    for name, body in (("s.xml", xml), ("s.txt", text)):
+        with open(name, "w") as f:
+            f.write(body)
+    for ext in ("png", "xml", "txt"):  # txt last: it tells the other end that the answer is complete
+        upload(f"s.{ext}", f"emulive-{number}.{ext}")
+    os.makedirs("live-out", exist_ok=True)
+    os.replace("s.png", f"live-out/{number}.png")
+    os.replace("s.xml", f"live-out/{number}.xml")
 
 
 def main():
+    last = command()[0]  # ignore anything left over from an earlier session
     server = ThreadingHTTPServer(("0.0.0.0", 2283), Immich)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("wait-for-device")
@@ -107,44 +140,28 @@ def main():
         adb("shell", f"mkdir -p '/sdcard/{folder}'")
         adb("push", f"{name}.jpg", f"/sdcard/{folder}/{name}.jpg", check=True)
     adb("shell", "content call --uri content://media --method scan_volume --arg external_primary")
-    adb("install", "-r", sys.argv[1], check=True)
-    for permission in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
-        adb("shell", "pm", "grant", PKG, "android.permission." + permission)
-
-    # 1. The access button, through the real Shizuku started the way its release notes say.
-    adb("install", "-r", sys.argv[2], check=True)
-    adb("shell", "monkey -p moe.shizuku.privileged.api -c android.intent.category.LAUNCHER 1")
-    print(adb("shell", "pm_path=$(pm path moe.shizuku.privileged.api) && apk_path=${pm_path#package:} "
-                       "&& $(dirname $apk_path)/lib/*/libshizuku.so"))
-    before = adb("shell", "device_config get mediaprovider allowed_cloud_providers").strip()
-    print("allowed before:", before)
-    if PKG in before:
-        raise SystemExit("FAIL: already allowed, the button would prove nothing")
-    maestro("1-access")
+    for apk in sys.argv[1:]:
+        adb("install", "-r", apk, check=True)
+    # Like the phone: some other app is on Android's allowed list, this one is not.
     for namespace in ("mediaprovider", "storage_native_boot"):
-        for key, wanted in (("allowed_cloud_providers", PKG), ("cloud_media_feature_enabled", "true")):
-            got = adb("shell", "device_config", "get", namespace, key).strip()
-            print(f"{namespace}/{key} = {got}")
-            if got != wanted:
-                raise SystemExit(f"FAIL: {namespace}/{key} is {got}, not {wanted}")
-
-    # 2. Sign in, then make it the current provider.
-    maestro("2-connect")
-    adb("root")
-    adb("wait-for-device")
-    print(adb("shell", f"content read --uri 'content://media/cli?cmd=set-cloud-provider+{PKG}.cloudmedia'"),
-          adb("shell", "content read --uri 'content://media/cli?cmd=get-cloud-provider'"))
-
-    # 3. Albums in Android's own picker, from a cold provider process.
-    adb("shell", "am", "force-stop", PKG)
-    pickers = [line.strip() for line in adb(
-        "shell", "cmd package query-activities --brief -a android.provider.action.PICK_IMAGES -t 'image/*'"
-    ).splitlines() if "/" in line and PKG not in line]
-    print("pickers:", pickers)
-    adb("shell", "am", "start", "-W", "-a", "android.provider.action.PICK_IMAGES", "-t", "'image/*'",
-        "-n", next(p for p in pickers if "photopicker" in p.lower() or "providers.media" in p))
-    maestro("3-albums")
-    print("RESULT: all checks passed")
+        adb("shell", "device_config", "override", namespace, "allowed_cloud_providers", "com.example.other")
+    print("READY, waiting for actions", flush=True)
+    with open("ready.txt", "w") as f:
+        f.write(f"baseline {last}\n")
+    upload("ready.txt", "emulive-ready.txt")
+    heard = time.time()
+    while time.time() - heard < 900:
+        number, args = command()
+        if number <= last:
+            time.sleep(1)
+            continue
+        last, heard = number, time.time()
+        print(f"{time.strftime('%T')} adb {' '.join(args)}", flush=True)
+        if args == ["quit"]:
+            answer(number, "bye")
+            break
+        done = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=120)
+        answer(number, (done.stdout + done.stderr)[-20000:])
 
 
 try:
