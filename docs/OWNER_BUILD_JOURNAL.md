@@ -2,7 +2,7 @@
 
 ## CURRENT STATE / NEXT STEP
 Goal: v1.0.1 plus (1) one-tap access button through Shizuku, (2) failed searches reported as failures, (3) phone folders and Immich albums in one list.
-State: hand-driven session 51734 on 8cceef6 (owner.1, API 36): sign-in, Cloud Settings, mixed photos, albums (Trips once with 3 photos, WhatsApp Images, Cloud Only, second Camera = cloud3) and picking a server-only photo SEEN WORKING. Access button never showed: Android says supported for any installed provider. Fixed in owner.2 (button until active, status re-check on resume). NEXT: build owner.2, put its run id in tools/live_run_id, new live session, press the button by hand and read device_config back.
+State: owner.2 built (run 51736361627) and given to the owner 2026-12-25 untested on their request. owner.1 session SEEN WORKING: sign-in, Cloud Settings, mixed photos, albums, picking a server-only photo. NEXT: live session on owner.2: press Allow with Shizuku by hand, read device_config back, restart, check the status text.
 
 ## Plan (each step and the check that proves it)
 1. Button: port of upstream v0.5.2 DeviceConfigUserService + Shizuku API 13.1.5. Check: real Shizuku 13.6.0 on the emulator, Maestro presses the button, then `device_config get` returns com.immichpicker.app in both namespaces.
