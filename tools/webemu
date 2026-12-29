@@ -1,0 +1,10 @@
+#!/bin/bash
+# webemu CHANNEL ACTION... : one action in a web emulator running on a GitHub runner, then the reply + picture.
+# Actions: look | click X Y | hold X Y | drag X1 Y1 X2 Y2 | type TEXT | key KEY | pick X Y FILE | file FILE [n] | goto URL | wait S | eval JS | sh CMD | ready | quit
+# Look at the picture first; only click what is really there.
+ch=$1; shift; U=/mnt/HC_Volume_105518598/uploads; D=/mnt/HC_Volume_105518598/tmp/webemu/$ch; mkdir -p "$D"
+S=/root/agent-work/projects/tracker-bridge/static/webemu-$ch.txt
+if [ "$1" = ready ]; then n=ready; else n=$(date +%s%3N); python3 -c 'import shlex,sys;print(sys.argv[1],shlex.join(sys.argv[2:]))' "$n" "$@" > "$S.new" && mv "$S.new" "$S"; fi
+for _ in $(seq 360); do [ -s "$U/webemu-$ch-$n.txt" ] && break; python3 -c "import time;time.sleep(.3)"; done
+[ -s "$U/webemu-$ch-$n.txt" ] || { echo "webemu: no reply from $ch"; exit 1; }
+mv "$U/webemu-$ch-$n.txt" "$D/last.txt"; mv "$U/webemu-$ch-$n.png" "$D/last.png"; cat "$D/last.txt"; echo "picture: $D/last.png"

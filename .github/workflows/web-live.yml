@@ -1,0 +1,52 @@
+# Web-based Android emulators in real Chrome, driven by hand one action at a time (tools/webemu on the other end).
+name: Web emulators live
+on:
+  push:
+    branches: ["live/web-**"]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ch: vetro, url: "https://1vcian.me/Vetro/app/" }
+          - { ch: wasmdroid, url: "http://127.0.0.1:8497/" }
+          - { ch: undroid, url: "https://undroid.dev/" }
+          - { ch: winedroid, url: "https://winedroid.soham.sh/demo/" }
+          - { ch: myandroid, url: "https://www.myandroid.org/" }
+          - { ch: nekodroid, url: "http://127.0.0.1:5173/" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools and test apps
+        run: |
+          set -euo pipefail
+          pip install playwright pillow
+          sudo apt-get install -y xvfb >/dev/null
+          curl -sfLo sudoku.apk https://f-droid.org/repo/org.moire.opensudoku_20261228.apk
+          curl -sfLo mupdf.apk https://f-droid.org/repo/com.artifex.mupdf.viewer.app_270.apk
+          for a in sudoku mupdf; do echo "$a: $(unzip -l $a.apk | grep -oE 'lib/[^/]+' | sort -u | tr '\n' ' ')"; done
+          google-chrome --version
+      - name: wasmdroid on this machine (the project's own local version)
+        if: matrix.ch == 'wasmdroid'
+        run: |
+          git clone --depth 1 https://github.com/Aditya1404Sal/wasmdroid w
+          (cd w && nohup node local/run.mjs > ../w.log 2>&1 &)
+          timeout 900 bash -c 'until curl -sf -o /dev/null http://127.0.0.1:8497/; do sleep 2; done'; cat w.log | tail -5
+      - name: NekoDroid on this machine
+        if: matrix.ch == 'nekodroid'
+        run: |
+          git clone --depth 1 https://github.com/nishal21/NekoDroid n && cd n
+          npm install --no-audit --no-fund && npx --yes wasm-pack build --target web
+          nohup npx vite --port 5173 --host 127.0.0.1 > ../n.log 2>&1 &
+          timeout 300 bash -c 'until curl -sf -o /dev/null http://127.0.0.1:5173/; do sleep 2; done'
+      - name: Live
+        env:
+          LIVE_BOX: ${{ secrets.LIVE_BOX }}
+        run: xvfb-run -a -s "-screen 0 1400x1000x24" python3 tools/web_live.py ${{ matrix.ch }} "${{ matrix.url }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "web-${{ matrix.ch }}", path: out }
