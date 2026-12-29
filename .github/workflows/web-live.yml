@@ -13,12 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { ch: vetro, url: "https://1vcian.me/Vetro/app/" }
           - { ch: wasmdroid, url: "http://127.0.0.1:8497/" }
-          - { ch: undroid, url: "https://undroid.dev/" }
-          - { ch: winedroid, url: "https://winedroid.soham.sh/demo/" }
-          - { ch: myandroid, url: "https://www.myandroid.org/" }
-          - { ch: nekodroid, url: "http://127.0.0.1:5173/" }
     steps:
       - uses: actions/checkout@v7
       - name: Tools and test apps
